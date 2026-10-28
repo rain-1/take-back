@@ -7,6 +7,7 @@
 package main
 
 import (
+	"bufio"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -24,6 +25,7 @@ import (
 	"github.com/rain1/take-back/internal/presence"
 	"github.com/rain1/take-back/internal/store"
 	"github.com/rain1/take-back/internal/version"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // Signal is one signaling message relayed between peers in a room.
@@ -349,6 +351,8 @@ func main() {
 		"create a provider-managed account with this nick (no password) and exit")
 	linkAccount := flag.String("link", "",
 		"link an existing account to a provider identity, as nick=subject, and exit")
+	setPassword := flag.String("set-password", "",
+		"give this account a new password, read from stdin, sign it out everywhere, and exit")
 	listAccounts := flag.Bool("list-accounts", false,
 		"print every account and whether it is linked to an identity, then exit")
 	flag.Parse()
@@ -365,8 +369,8 @@ func main() {
 	}
 	defer db.Close()
 
-	if *makeAccount != "" || *linkAccount != "" || *listAccounts {
-		if err := runAdmin(db, *makeAccount, *linkAccount, *listAccounts); err != nil {
+	if *makeAccount != "" || *linkAccount != "" || *setPassword != "" || *listAccounts {
+		if err := runAdmin(db, *makeAccount, *linkAccount, *setPassword, *listAccounts); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -438,7 +442,7 @@ func main() {
 // to an identity provider: accounts have to be created and matched up to
 // provider identities without a signup form, and an admin who has to write SQL
 // by hand against a live database eventually writes the wrong UPDATE.
-func runAdmin(db *store.Store, makeAccount, link string, list bool) error {
+func runAdmin(db *store.Store, makeAccount, link, setPassword string, list bool) error {
 	switch {
 	case makeAccount != "":
 		u, err := db.CreateUser(makeAccount, "")
@@ -460,6 +464,26 @@ func runAdmin(db *store.Store, makeAccount, link string, list bool) error {
 			return fmt.Errorf("link %s: %w", nick, err)
 		}
 		fmt.Printf("%s (id %d) is now the account for identity %s\n", u.Nick, u.ID, sub)
+	case setPassword != "":
+		u, _, err := db.UserByNick(setPassword)
+		if err != nil {
+			return fmt.Errorf("no account %q: %w", setPassword, err)
+		}
+		// From stdin, not a flag, so the password never shows up in `ps` or
+		// shell history.
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		pw := strings.TrimRight(line, "\r\n")
+		if len(pw) < 6 {
+			return errors.New("password min 6 chars")
+		}
+		hash, err := bcrypt.GenerateFromPassword([]byte(pw), bcrypt.DefaultCost)
+		if err != nil {
+			return err
+		}
+		if err := db.SetPassword(u.ID, string(hash)); err != nil {
+			return fmt.Errorf("set password for %s: %w", u.Nick, err)
+		}
+		fmt.Printf("%s (id %d) has a new password and has been signed out everywhere\n", u.Nick, u.ID)
 	case list:
 		accounts, err := db.AllAccounts()
 		if err != nil {

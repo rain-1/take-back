@@ -376,8 +376,10 @@ func cmdLogin(c *client, args []string) error {
 	c.cfg.Server = *server
 
 	// A server with an identity provider has no passwords to give it: sign in
-	// on another device instead, the way a TV or a games console does.
-	if provider, err := c.usesProvider(); err == nil && provider {
+	// on another device instead, the way a TV or a games console does. One
+	// that still accepts passwords (accounts never linked to the provider, such
+	// as a bot's) takes one when a nick is given.
+	if provider, fallback, err := c.usesProvider(); err == nil && provider && !(fallback && fs.NArg() > 0) {
 		return c.deviceLogin()
 	}
 
@@ -404,15 +406,17 @@ func cmdLogin(c *client, args []string) error {
 	return nil
 }
 
-// usesProvider asks the server how people sign in to it.
-func (c *client) usesProvider() (bool, error) {
+// usesProvider asks the server how people sign in to it: through an identity
+// provider, and if so whether it still accepts passwords as well.
+func (c *client) usesProvider() (provider, passwordFallback bool, err error) {
 	var status struct {
-		Provider bool `json:"provider"`
+		Provider         bool `json:"provider"`
+		PasswordFallback bool `json:"passwordFallback"`
 	}
 	if err := c.once("GET", "/api/auth/status", nil, &status); err != nil {
-		return false, err
+		return false, false, err
 	}
-	return status.Provider, nil
+	return status.Provider, status.PasswordFallback, nil
 }
 
 // deviceLogin runs the OAuth device flow through the take-back server: it

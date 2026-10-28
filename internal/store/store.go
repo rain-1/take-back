@@ -243,6 +243,23 @@ func (s *Store) DeleteSession(token string) error {
 	return err
 }
 
+// SetPassword replaces an account's password hash (already hashed) and signs
+// it out everywhere, so a reset also cuts off anyone holding an old session.
+func (s *Store) SetPassword(userID int64, passHash string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE users SET pass_hash = ? WHERE id = ?`, passHash, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // ---- Friendships ----
 
 // SendRequest records a pending friend request from → to (by nick).

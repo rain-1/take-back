@@ -67,6 +67,27 @@ func TestSessions(t *testing.T) {
 	}
 }
 
+func TestSetPasswordSignsOutEverywhere(t *testing.T) {
+	s := newTestStore(t)
+	u := mustUser(t, s, "dave")
+	other := mustUser(t, s, "erin")
+	tok, _ := s.NewSession(u.ID, time.Hour)
+	otherTok, _ := s.NewSession(other.ID, time.Hour)
+
+	if err := s.SetPassword(u.ID, "new-hash"); err != nil {
+		t.Fatalf("SetPassword: %v", err)
+	}
+	if _, hash, _ := s.UserByNick("dave"); hash != "new-hash" {
+		t.Fatalf("hash = %q, want new-hash", hash)
+	}
+	if _, err := s.UserBySession(tok); err == nil {
+		t.Fatal("old session still works after a password reset")
+	}
+	if _, err := s.UserBySession(otherTok); err != nil {
+		t.Fatalf("someone else's session was revoked: %v", err)
+	}
+}
+
 func TestExpiredSessionRejected(t *testing.T) {
 	s := newTestStore(t)
 	u := mustUser(t, s, "carol")

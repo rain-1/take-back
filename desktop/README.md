@@ -34,7 +34,7 @@ and plays from the screen tile.
 | Windows build | ✅ `scripts/package-win.sh` (from Linux/WSL, no Windows toolchain). Ran on real Windows 11 in a call: the other side received the source at 441 Hz within 0.25 s |
 | Real app capture inside the Windows build, in a call | ⏳ needs a human test on Windows |
 | Linux build | ✅ `scripts/package-linux.sh`. Launches on Debian 13 (X11); not yet tested in a call |
-| Linux (PipeWire) | ⚠️ written, not yet run on a PipeWire desktop |
+| Linux (PipeWire) per-app capture | ✅ PipeWire 1.4, Debian 13 (X11): a window shares its app's sound (Firefox, Chromium/Electron). Whole-screen sound not yet supported |
 | macOS | ❌ not started (ScreenCaptureKit) |
 
 Findings so far: capture follows the app's own volume and its Windows mixer

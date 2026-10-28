@@ -24,6 +24,22 @@ Because MAJOR == protocol, **compatibility is readable from the version string**
 
 ---
 
+## 2.8.0 — Linux app audio, and calls get their camera and mic back
+
+- Calls joined without camera or microphone, in browsers and the desktop app:
+  a host-wide nginx header (`Permissions-Policy: camera=(), microphone=()`)
+  refused every request. The take-back vhost now allows camera, microphone
+  and screen capture for itself.
+- Linux desktop: sharing a window sent the **microphone** as the app's sound.
+  `pw-record --target` takes a node's serial, not its id, and on a miss it
+  records the default source. It now targets the serial and refuses to fall
+  back. Apps that play from a child process (Chromium, Electron) are matched
+  to their window, and take-back's own window shares no sound.
+- `takeback-server -set-password <nick>` gives an account a new password, read
+  from stdin, and signs it out everywhere.
+- `tb login <nick>` uses a password on a server that still accepts them, for
+  accounts not linked to the identity provider.
+
 ## 2.7.0 — sign in to the desktop app from your browser
 
 - The desktop app (Windows and Linux) opens sign-in in the system browser, so

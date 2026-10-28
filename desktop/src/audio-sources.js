@@ -143,8 +143,7 @@ const windows = {
 // ---- Linux: PipeWire's own tools, no compiled code ---------------------------
 // Every application playing audio is its own PipeWire node (media.class
 // Stream/Output/Audio), so per-app capture is just "record that node".
-// NOTE: written against PipeWire's documented tools but not yet run on a real
-// PipeWire desktop — the machine this was built on has no PipeWire.
+// Run on PipeWire 1.4 (Debian 13, X11).
 const linux = {
   list() {
     return new Promise((resolve) => {
@@ -161,7 +160,14 @@ const linux = {
             // `name` is for the picker, on the user's own screen. `app` is the
             // same thing minus media.name, which is a window/tab/track title
             // and so private text: it's what anything that logs may use.
-            return { id: `pw:${n.id}`, name: app + media, app, pid: Number(p["application.process.id"]) || undefined };
+            // pw-record --target takes the node's object.serial, not its id.
+            // Given an id it finds no such target and records the default
+            // source instead — the microphone.
+            return {
+              id: `pw:${p["object.serial"] ?? n.id}`, name: app + media, app,
+              pid: Number(p["application.process.id"]) || undefined,
+              running: n.info.state === "running",
+            };
           }));
         } catch (e) { console.error("[app-audio] pw-dump parse:", e.message); resolve([]); }
       });
@@ -170,7 +176,11 @@ const linux = {
   start(id, onChunk) {
     const node = id.split(":")[1];
     const child = spawn("pw-record", [
-      "--target", node, "--rate", String(RATE), "--channels", String(CHANNELS),
+      "--target", node,
+      // If the app's stream is gone (or never matched), fail rather than fall
+      // back to the default source: that would share the person's microphone.
+      "-P", "{ node.dont-fallback = true, node.dont-reconnect = true }",
+      "--rate", String(RATE), "--channels", String(CHANNELS),
       "--format", "f32", "-",
     ]);
     return pcmFromChild(child, onChunk);
@@ -207,16 +217,19 @@ async function audioForShare(sourceId, selfPid) {
     }
   }
   if (process.platform === "linux") {
-    return linuxAudioForShare(kind, id);
+    return linuxAudioForShare(kind, id, selfPid);
   }
   return { audioId: null, label: `Sharing sound isn't supported on ${process.platform} yet` };
 }
 
 // Linux: X11 windows carry their process id in _NET_WM_PID, and every app
-// playing audio is a PipeWire node tagged with application.process.id. Wayland
-// hides window ownership, so there it can't be matched.
-// NOTE: not yet run on a real PipeWire desktop.
-async function linuxAudioForShare(kind, id) {
+// playing audio is a PipeWire node tagged with application.process.id. That is
+// often a child of the window's process (Chromium and Electron apps play from
+// an audio utility process), so a descendant counts if it runs the same
+// program: a terminal or launcher's window must not pick up the sound of
+// every app started from it. Wayland hides window ownership, so there it
+// can't be matched.
+async function linuxAudioForShare(kind, id, selfPid) {
   if (kind !== "window") {
     return { audioId: null, label: "Whole-screen sound isn't supported on Linux yet" };
   }
@@ -227,10 +240,31 @@ async function linuxAudioForShare(kind, id) {
     });
   });
   if (!pid) return { audioId: null, label: "Couldn't tell which app owns this window, so no sound" };
-  const app = (await linux.list()).find((a) => a.pid === pid);
+  // take-back's own sound is the call: sharing it would echo everyone back.
+  if (pid === selfPid) return { audioId: null, label: "take-back's own window, so no sound" };
+  const apps = (await linux.list()).filter((a) => a.pid && descendsFrom(a.pid, pid));
+  // An app can hold several streams, some idle; the one playing is the one meant.
+  const app = apps.find((a) => a.running) || apps[0];
   return app
     ? { audioId: app.id, label: `Sound from ${app.name}` }
     : { audioId: null, label: "This app isn't playing any sound right now" };
+}
+
+// descendsFrom reports whether pid is root, or a descendant of it reached
+// only through processes running the same program as root.
+function descendsFrom(pid, root) {
+  const exe = (p) => { try { return fs.readlinkSync(`/proc/${p}/exe`); } catch (_) { return null; } };
+  const program = exe(root);
+  for (let p = pid, hops = 0; p > 1 && hops < 64; hops++) {
+    if (p === root) return true;
+    if (!program || exe(p) !== program) return false;
+    try {
+      // Field 4 of /proc/<pid>/stat, after the parenthesised command name.
+      const stat = fs.readFileSync(`/proc/${p}/stat`, "utf8");
+      p = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
+    } catch (_) { return false; }
+  }
+  return false;
 }
 
 async function list() {
